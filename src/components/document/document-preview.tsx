@@ -5,6 +5,7 @@ import { COMPANY } from "@/lib/catalog";
 import { computeTotals } from "@/lib/calc";
 import { amountToWords, formatNumberIN, formatDateDMY } from "@/lib/format";
 import { nextDensity } from "@/lib/fit-to-page";
+import { buildHierarchy } from "@/lib/hierarchy";
 import type { DocumentDraft } from "@/lib/types";
 
 interface Props {
@@ -90,7 +91,13 @@ function makeSignature(d: DocumentDraft): string {
     ad: d.customerAddress,
     g: d.gstPercent,
     adv: d.advancePayment,
-    items: d.items.map((i) => [i.description, i.qty, i.unit, i.rate]),
+    items: d.items.map((i) => [
+      i.description,
+      i.qty,
+      i.unit,
+      i.rate,
+      i.parentKey ?? "",
+    ]),
     terms: d.terms,
     ct: [d.contact.name, d.contact.email, d.contact.phone],
   });
@@ -150,18 +157,28 @@ export function DocumentPreview({ draft, printMode = false, onFitted }: Props) {
     fontSize: `${BASE_FONT_PX * scale}px`,
   };
 
-  const rows =
+  const rows: DocumentDraft["items"] =
     draft.items.length > 0
       ? draft.items
       : [
           {
             key: "empty",
+            parentKey: null,
             description: "",
             qty: "",
             unit: "",
             rate: "",
           } as DocumentDraft["items"][number],
         ];
+
+  // Shared numbering/ordering engine — identical to the editor and PDF, so
+  // "1", "1.1", "1.2.1" and the row order always match everywhere.
+  const nodes = buildHierarchy(rows);
+  // Preserve the legacy zero-padded look ("01", "02") for fully flat documents
+  // (including every pre-hierarchy invoice/quotation); switch to dotted numbers
+  // only once the document actually uses nesting.
+  const hasNesting = rows.some((r) => (r.parentKey ?? null) !== null);
+  const INDENT_EM = 1.4; // Name-cell indent per depth level
 
   return (
     <div
@@ -355,24 +372,43 @@ export function DocumentPreview({ draft, printMode = false, onFitted }: Props) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((item, idx) => {
+            {nodes.map(({ item, number, depth }) => {
               const q = Number(item.qty);
               const r = Number(item.rate);
               const total =
                 Number.isFinite(q) && Number.isFinite(r) ? q * r : 0;
               const filled = item.description || item.qty || item.rate;
+              // Legacy zero-padded SR for flat docs; dotted number when nested.
+              const sr = !filled ? "" : hasNesting ? number : number.padStart(2, "0");
               return (
-                <tr key={item.key} style={{ borderBottom: `1px solid ${HAIRLINE}` }}>
+                <tr
+                  key={item.key}
+                  style={{
+                    borderBottom: `1px solid ${HAIRLINE}`,
+                    breakInside: "avoid",
+                  }}
+                >
                   <Td
                     style={{
-                      textAlign: "center",
+                      textAlign: hasNesting ? "left" : "center",
                       fontFamily: MONO,
                       color: MUTED,
+                      whiteSpace: "nowrap",
                     }}
                   >
-                    {filled ? String(idx + 1).padStart(2, "0") : ""}
+                    {sr}
                   </Td>
-                  <Td>{item.description}</Td>
+                  <Td
+                    style={{
+                      paddingLeft: `calc(0.6em + ${depth * INDENT_EM}em)`,
+                      // Emphasize parent rows only when the doc actually nests,
+                      // so pre-hierarchy flat documents look byte-for-byte the same.
+                      fontWeight:
+                        hasNesting && depth === 0 && item.description ? 600 : 400,
+                    }}
+                  >
+                    {item.description}
+                  </Td>
                   <Td style={{ textAlign: "right", fontFamily: MONO }} numeric>
                     {fmtQty(item.qty)}
                   </Td>

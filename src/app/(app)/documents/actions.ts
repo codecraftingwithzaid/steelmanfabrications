@@ -1,18 +1,115 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { buildHierarchy } from "@/lib/hierarchy";
 import {
   STATUSES_BY_TYPE,
   type DocumentDraft,
   type DocType,
   type DocumentStatus,
+  type EditorLineItem,
 } from "@/lib/types";
 
 interface SaveResult {
   id?: string;
   docNumber?: string;
   error?: string;
+}
+
+/** DB row shape for an inserted document item (hierarchy-aware). */
+interface DocumentItemRow {
+  id: string;
+  document_id: string;
+  parent_item_id: string | null;
+  sr_order: number;
+  category: string;
+  description: string;
+  qty: number;
+  unit: string;
+  rate: number;
+}
+
+/**
+ * Turn the editor's flat, hierarchical draft items into insertable rows.
+ *
+ *  - Persists the parent/child relationship (never the "1.2.1" text).
+ *  - Assigns fresh UUIDs and remaps parent links so `parent_item_id` is valid.
+ *  - `sr_order` is the document-wide pre-order index, so reloading `ORDER BY
+ *    sr_order` reproduces the exact same tree.
+ *  - Rows are emitted parent-before-child, which the DB's parent-validation
+ *    trigger and the self-referencing FK both rely on within a bulk insert.
+ *  - Empty placeholder rows are dropped, but only when no kept descendant
+ *    depends on them — so a subtree is never orphaned.
+ */
+function buildItemRows(
+  items: EditorLineItem[],
+  documentId: string,
+): DocumentItemRow[] {
+  if (items.length === 0) return [];
+
+  const isMeaningful = (i: EditorLineItem) =>
+    i.description.trim() !== "" || Number(i.rate) > 0;
+
+  // children map (array order preserved)
+  const children = new Map<string | null, EditorLineItem[]>();
+  for (const it of items) {
+    const pk = it.parentKey ?? null;
+    (children.get(pk) ?? children.set(pk, []).get(pk)!).push(it);
+  }
+
+  // Keep an item if it's meaningful OR any descendant is kept (bottom-up).
+  // `seen` guards against any malformed cyclic input so we never recurse
+  // infinitely (the editor + DB trigger already prevent real cycles).
+  const keep = new Set<string>();
+  const seen = new Set<string>();
+  const decide = (it: EditorLineItem): boolean => {
+    if (seen.has(it.key)) return keep.has(it.key);
+    seen.add(it.key);
+    const kids = children.get(it.key) ?? [];
+    let anyChildKept = false;
+    for (const k of kids) if (decide(k)) anyChildKept = true;
+    const kept = isMeaningful(it) || anyChildKept;
+    if (kept) keep.add(it.key);
+    return kept;
+  };
+  // Evaluate from real roots first, then any unreached item (orphan/cycle)
+  // so nothing meaningful is ever lost.
+  for (const root of children.get(null) ?? []) decide(root);
+  for (const it of items) if (!seen.has(it.key)) decide(it);
+
+  // Pre-order over kept items only; nearest kept ancestor becomes the parent.
+  const kept = items.filter((i) => keep.has(i.key));
+  const idByKey = new Map<string, string>();
+  for (const it of kept) idByKey.set(it.key, randomUUID());
+
+  const byKey = new Map(items.map((i) => [i.key, i] as const));
+  const nearestKeptParentId = (it: EditorLineItem): string | null => {
+    let pk = it.parentKey ?? null;
+    let guard = 0;
+    while (pk != null && guard++ <= items.length) {
+      if (keep.has(pk)) return idByKey.get(pk) ?? null;
+      pk = byKey.get(pk)?.parentKey ?? null;
+    }
+    return null;
+  };
+
+  const ordered = buildHierarchy(kept); // deterministic pre-order
+  return ordered.map((node, idx) => {
+    const it = node.item;
+    return {
+      id: idByKey.get(it.key)!,
+      document_id: documentId,
+      parent_item_id: nearestKeptParentId(it),
+      sr_order: idx + 1,
+      category: it.category,
+      description: it.description,
+      qty: Number(it.qty) || 0,
+      unit: it.unit || "PCS",
+      rate: Number(it.rate) || 0,
+    };
+  });
 }
 
 /**
@@ -65,17 +162,7 @@ export async function createDocument(
     return { error: docErr?.message || "Could not create document" };
   }
 
-  const items = draft.items
-    .filter((i) => i.description.trim() !== "" || Number(i.rate) > 0)
-    .map((i, idx) => ({
-      document_id: doc.id,
-      sr_order: idx + 1,
-      category: i.category,
-      description: i.description,
-      qty: Number(i.qty) || 0,
-      unit: i.unit || "PCS",
-      rate: Number(i.rate) || 0,
-    }));
+  const items = buildItemRows(draft.items, doc.id);
 
   if (items.length > 0) {
     const { error: itemsErr } = await supabase
@@ -135,13 +222,29 @@ export async function convertToInvoice(
 
   const { data: qItems } = await supabase
     .from("document_items")
-    .select("sr_order, category, description, qty, unit, rate")
-    .eq("document_id", quotationId);
+    .select("id, parent_item_id, sr_order, category, description, qty, unit, rate")
+    .eq("document_id", quotationId)
+    .order("sr_order");
 
   if (qItems && qItems.length > 0) {
-    await supabase
-      .from("document_items")
-      .insert(qItems.map((i) => ({ ...i, document_id: inv.id })));
+    // Preserve the nested hierarchy: assign new ids and remap parent links.
+    // Rows are ordered by sr_order (pre-order) so parents insert before kids.
+    const idMap = new Map<string, string>();
+    for (const i of qItems) idMap.set(i.id as string, randomUUID());
+    const cloned = qItems.map((i) => ({
+      id: idMap.get(i.id as string)!,
+      document_id: inv.id,
+      parent_item_id: i.parent_item_id
+        ? idMap.get(i.parent_item_id as string) ?? null
+        : null,
+      sr_order: i.sr_order,
+      category: i.category,
+      description: i.description,
+      qty: i.qty,
+      unit: i.unit,
+      rate: i.rate,
+    }));
+    await supabase.from("document_items").insert(cloned);
   }
 
   await supabase
@@ -195,17 +298,7 @@ export async function updateDocument(
     .eq("document_id", id);
   if (delErr) return { error: delErr.message };
 
-  const items = draft.items
-    .filter((i) => i.description.trim() !== "" || Number(i.rate) > 0)
-    .map((i, idx) => ({
-      document_id: id,
-      sr_order: idx + 1,
-      category: i.category,
-      description: i.description,
-      qty: Number(i.qty) || 0,
-      unit: i.unit || "PCS",
-      rate: Number(i.rate) || 0,
-    }));
+  const items = buildItemRows(draft.items, id);
 
   if (items.length > 0) {
     const { error: insErr } = await supabase

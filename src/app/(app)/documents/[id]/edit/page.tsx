@@ -31,7 +31,7 @@ export default async function EditDocumentPage({
 
   const { data: itemRows } = await supabase
     .from("document_items")
-    .select("id, sr_order, category, description, qty, unit, rate")
+    .select("id, parent_item_id, sr_order, category, description, qty, unit, rate")
     .eq("document_id", params.id)
     .order("sr_order");
 
@@ -73,6 +73,9 @@ export default async function EditDocumentPage({
     const isOther = !descriptions[category].includes(r.description);
     return {
       key: r.id,
+      // Rebuild the nested hierarchy from the stored parent link. Rows arrive
+      // ordered by sr_order (pre-order), so the tree reconstructs identically.
+      parentKey: (r.parent_item_id as string | null) ?? null,
       category,
       description: r.description ?? "",
       isOther,
@@ -96,6 +99,7 @@ export default async function EditDocumentPage({
       : [
           {
             key: "row-1",
+            parentKey: null,
             category: "fabrication" as CategorySlug,
             description: "",
             isOther: false,

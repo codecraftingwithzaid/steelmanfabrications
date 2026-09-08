@@ -65,6 +65,8 @@ export interface ItemDescription {
 export interface DocumentItem {
   id: string;
   document_id: string;
+  /** Direct parent item; null = root-level item. Drives nested hierarchy. */
+  parent_item_id: string | null;
   sr_order: number;
   category: CategorySlug;
   description: string;
@@ -102,6 +104,12 @@ export interface DocumentRecord {
 /** Line item shape used inside the editor (client-side, pre-persist). */
 export interface EditorLineItem {
   key: string;
+  /**
+   * Key of the direct parent line item; null = root-level item. The visible
+   * hierarchy number (1, 1.1, 1.2.1 …) is derived from this + array order and
+   * is never stored. See {@link file://./hierarchy.ts}.
+   */
+  parentKey: string | null;
   category: CategorySlug;
   description: string;
   isOther: boolean;

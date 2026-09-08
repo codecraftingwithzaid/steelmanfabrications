@@ -17,6 +17,15 @@ import {
   type CategorySlug,
 } from "@/lib/catalog";
 import { computeTotals } from "@/lib/calc";
+import {
+  duplicateSubtree,
+  getDescendantKeys,
+  indentItem,
+  insertChild,
+  moveSubtreeRelativeTo,
+  outdentItem,
+  removeSubtree,
+} from "@/lib/hierarchy";
 import { amountToWords, formatINR, pdfFileName } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { createDocument, updateDocument } from "@/app/(app)/documents/actions";
@@ -37,12 +46,19 @@ function today() {
   return new Date().toISOString().slice(0, 10);
 }
 
-function newItem(category: CategorySlug): EditorLineItem {
+function freshKey(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : Math.random().toString(36).slice(2);
+}
+
+function newItem(
+  category: CategorySlug,
+  parentKey: string | null = null,
+): EditorLineItem {
   return {
-    key:
-      typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? crypto.randomUUID()
-        : Math.random().toString(36).slice(2),
+    key: freshKey(),
+    parentKey,
     category,
     description: "",
     isOther: false,
@@ -148,43 +164,81 @@ export function DocumentEditor({
     [],
   );
 
+  // "Add Item" always creates a new ROOT item at the end.
   const addItem = useCallback(() => {
     setDraft((d) => ({ ...d, items: [...d.items, newItem(defaultCategory)] }));
   }, [defaultCategory]);
 
+  // "Add Sub Item" nests a new child under the given item (inherits its
+  // category), placed after that parent's existing subtree.
+  const addSubItem = useCallback((parentKey: string) => {
+    setDraft((d) => {
+      const parent = d.items.find((i) => i.key === parentKey);
+      const child = newItem(parent?.category ?? defaultCategory, parentKey);
+      return { ...d, items: insertChild(d.items, parentKey, child) };
+    });
+  }, [defaultCategory]);
+
+  // Duplicates the item together with its entire subtree (new keys).
   const duplicateItem = useCallback((key: string) => {
-    setDraft((d) => {
-      const idx = d.items.findIndex((i) => i.key === key);
-      if (idx < 0) return d;
-      const clone = { ...d.items[idx], key: newItem(d.items[idx].category).key };
-      const items = [...d.items];
-      items.splice(idx + 1, 0, clone);
-      return { ...d, items };
-    });
+    setDraft((d) => ({
+      ...d,
+      items: duplicateSubtree(d.items, key, freshKey),
+    }));
   }, []);
 
-  const deleteItem = useCallback((key: string) => {
-    setDraft((d) => {
-      if (d.items.length <= 1) return d;
-      const removed = d.items.find((i) => i.key === key);
-      const items = d.items.filter((i) => i.key !== key);
-      // undo-on-delete snackbar
-      toast("Row deleted", {
-        action: {
-          label: "Undo",
-          onClick: () => {
-            if (!removed) return;
-            setDraft((cur) => ({ ...cur, items: [...cur.items, removed] }));
+  const deleteItem = useCallback(
+    (key: string) => {
+      const descendants = getDescendantKeys(draft.items, key);
+      const target = draft.items.find((i) => i.key === key);
+      // Deleting a parent removes its whole subtree — make that explicit.
+      if (descendants.size > 0) {
+        const label = target?.description?.trim() || "this item";
+        const ok = window.confirm(
+          `Delete "${label}" and its ${descendants.size} sub-item${
+            descendants.size === 1 ? "" : "s"
+          }?`,
+        );
+        if (!ok) return;
+      }
+      setDraft((d) => {
+        const prev = d.items;
+        const { items } = removeSubtree(d.items, key);
+        // Never leave the editor with zero rows.
+        const nextItems = items.length ? items : [newItem(defaultCategory)];
+        toast(
+          descendants.size > 0
+            ? `Deleted ${descendants.size + 1} rows`
+            : "Row deleted",
+          {
+            action: {
+              label: "Undo",
+              onClick: () =>
+                setDraft((cur) => ({ ...cur, items: prev })),
+            },
+            duration: 5000,
           },
-        },
-        duration: 5000,
+        );
+        return { ...d, items: nextItems };
       });
-      return { ...d, items };
-    });
+    },
+    [draft.items, defaultCategory],
+  );
+
+  // Drag-and-drop: move a subtree so it becomes a sibling of the drop target.
+  const moveItem = useCallback((activeKey: string, overKey: string) => {
+    setDraft((d) => ({
+      ...d,
+      items: moveSubtreeRelativeTo(d.items, activeKey, overKey),
+    }));
   }, []);
 
-  const reorder = useCallback((items: EditorLineItem[]) => {
-    setDraft((d) => ({ ...d, items }));
+  const indent = useCallback((key: string) => {
+    setDraft((d) => ({ ...d, items: indentItem(d.items, key) }));
+  }, []);
+
+  const outdent = useCallback((key: string) => {
+    setDraft((d) => ({ ...d, items: outdentItem(d.items, key) }));
   }, []);
 
   const totals = computeTotals(
@@ -429,7 +483,10 @@ export function DocumentEditor({
             onDelete={deleteItem}
             onDuplicate={duplicateItem}
             onAdd={addItem}
-            onReorder={reorder}
+            onAddSub={addSubItem}
+            onMove={moveItem}
+            onIndent={indent}
+            onOutdent={outdent}
           />
 
           <div className="grid gap-4 md:grid-cols-2">

@@ -16,6 +16,9 @@ export const MAX_LINE_ITEMS = 200;
 
 const lineItemSchema = z.object({
   key: z.string().default(""),
+  // Nested-hierarchy link. Preserved so the PDF/print numbering + indentation
+  // match the editor and live preview exactly. null = root item.
+  parentKey: z.string().nullable().default(null),
   category: z.string().default("fabrication"),
   description: z.string().default(""),
   isOther: z.boolean().default(false),

@@ -11,13 +11,20 @@ import {
 } from "@dnd-kit/core";
 import {
   SortableContext,
-  arrayMove,
   sortableKeyboardCoordinates,
   useSortable,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Copy, GripVertical, Plus, Trash2 } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  CornerDownRight,
+  GripVertical,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import {
   DESCRIPTIONS_BY_CATEGORY,
   OTHER_OPTION,
@@ -26,6 +33,7 @@ import {
 } from "@/lib/catalog";
 import { lineTotal } from "@/lib/calc";
 import { formatNumberIN } from "@/lib/format";
+import { buildHierarchy, type HierarchyNode } from "@/lib/hierarchy";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,8 +47,18 @@ interface Props {
   onDelete: (key: string) => void;
   onDuplicate: (key: string) => void;
   onAdd: () => void;
-  onReorder: (items: EditorLineItem[]) => void;
+  /** Create a child under the given item. */
+  onAddSub: (parentKey: string) => void;
+  /** Drag reorder: move `activeKey` (subtree) beside `overKey`. */
+  onMove: (activeKey: string, overKey: string) => void;
+  /** Nest under previous sibling. */
+  onIndent: (key: string) => void;
+  /** Promote one level up. */
+  onOutdent: (key: string) => void;
 }
+
+/** Indent step (px) applied to the Name cell per hierarchy depth. */
+const INDENT_PX = 18;
 
 export function LineItemsTable({
   items,
@@ -49,7 +67,10 @@ export function LineItemsTable({
   onDelete,
   onDuplicate,
   onAdd,
-  onReorder,
+  onAddSub,
+  onMove,
+  onIndent,
+  onOutdent,
 }: Props) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -58,12 +79,13 @@ export function LineItemsTable({
     }),
   );
 
+  // Single shared numbering/ordering source — identical to preview + PDF.
+  const nodes = buildHierarchy(items);
+
   function handleDragEnd(e: DragEndEvent) {
     const { active, over } = e;
     if (!over || active.id === over.id) return;
-    const oldIdx = items.findIndex((i) => i.key === active.id);
-    const newIdx = items.findIndex((i) => i.key === over.id);
-    onReorder(arrayMove(items, oldIdx, newIdx));
+    onMove(String(active.id), String(over.id));
   }
 
   return (
@@ -73,35 +95,37 @@ export function LineItemsTable({
       onDragEnd={handleDragEnd}
     >
       <SortableContext
-        items={items.map((i) => i.key)}
+        items={nodes.map((n) => n.item.key)}
         strategy={verticalListSortingStrategy}
       >
         <div className="rounded-xl border border-border bg-card">
           <div className="scrollbar-thin overflow-x-auto">
-            <table className="w-full min-w-[860px] text-sm">
+            <table className="w-full min-w-[900px] text-sm">
               <thead>
                 <tr className="border-b border-border text-xs uppercase text-muted-foreground">
                   <th className="w-8 px-2 py-2" />
-                  <th className="w-10 px-2 py-2 text-left">SR</th>
+                  <th className="w-14 px-2 py-2 text-left">SR</th>
                   <th className="px-2 py-2 text-left">Name of Product</th>
                   <th className="w-24 px-2 py-2 text-right">Qty</th>
                   <th className="w-28 px-2 py-2 text-left">Unit</th>
                   <th className="w-32 px-2 py-2 text-right">Rate</th>
                   <th className="w-32 px-2 py-2 text-right">Total</th>
-                  <th className="w-16 px-2 py-2" />
+                  <th className="w-40 px-2 py-2" />
                 </tr>
               </thead>
               <tbody>
-                {items.map((item, idx) => (
+                {nodes.map((node) => (
                   <SortableRow
-                    key={item.key}
-                    item={item}
-                    index={idx}
-                    canDelete={items.length > 1}
+                    key={node.item.key}
+                    node={node}
+                    canDelete={items.length > 1 || node.hasChildren}
                     descriptions={descriptions}
                     onChange={onChange}
                     onDelete={onDelete}
                     onDuplicate={onDuplicate}
+                    onAddSub={onAddSub}
+                    onIndent={onIndent}
+                    onOutdent={onOutdent}
                   />
                 ))}
               </tbody>
@@ -118,7 +142,7 @@ export function LineItemsTable({
             </Button>
           </div>
 
-          {/* Single shared datalist for all unit inputs (valid HTML, no per-row duplication). */}
+          {/* Single shared datalist for all unit inputs. */}
           <datalist id="unit-options">
             {UNITS.map((u) => (
               <option key={u} value={u} />
@@ -131,22 +155,27 @@ export function LineItemsTable({
 }
 
 function SortableRow({
-  item,
-  index,
+  node,
   canDelete,
   descriptions,
   onChange,
   onDelete,
   onDuplicate,
+  onAddSub,
+  onIndent,
+  onOutdent,
 }: {
-  item: EditorLineItem;
-  index: number;
+  node: HierarchyNode<EditorLineItem>;
   canDelete: boolean;
   descriptions: Record<CategorySlug, string[]>;
   onChange: Props["onChange"];
   onDelete: Props["onDelete"];
   onDuplicate: Props["onDuplicate"];
+  onAddSub: Props["onAddSub"];
+  onIndent: Props["onIndent"];
+  onOutdent: Props["onOutdent"];
 }) {
+  const { item, number, depth } = node;
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: item.key });
 
@@ -158,17 +187,14 @@ function SortableRow({
 
   const total = lineTotal(Number(item.qty), Number(item.rate));
   const options = descriptions[item.category] ?? [];
+  const isChild = depth > 0;
 
   function onDescriptionSelect(value: string) {
     if (value === OTHER_OPTION) {
-      // Free-text from scratch.
       onChange(item.key, { isOther: true, description: "" });
     } else if (value === "") {
-      // "Select product…" placeholder — stay on the dropdown.
       onChange(item.key, { isOther: false, description: "" });
     } else {
-      // Selecting a product drops into the editable field pre-filled with the
-      // name so the user can extend it (e.g. add sizes / specs).
       onChange(item.key, { isOther: true, description: value });
     }
   }
@@ -177,7 +203,10 @@ function SortableRow({
     <tr
       ref={setNodeRef}
       style={style}
-      className="border-b border-border/70 last:border-0 hover:bg-secondary/30"
+      className={cn(
+        "border-b border-border/70 last:border-0 hover:bg-secondary/30",
+        isChild && "bg-secondary/10",
+      )}
     >
       <td className="px-1 py-1.5 align-middle">
         <button
@@ -189,36 +218,54 @@ function SortableRow({
           <GripVertical className="size-4" />
         </button>
       </td>
-      <td className="px-2 py-1.5 text-muted-foreground">{index + 1}</td>
+      <td className="px-2 py-1.5 align-top">
+        <span
+          className={cn(
+            "inline-block font-mono tabular-nums",
+            isChild ? "text-xs text-muted-foreground" : "text-muted-foreground",
+          )}
+        >
+          {number}
+        </span>
+      </td>
       <td className="px-2 py-1.5">
-        <div className="flex flex-col gap-1.5">
-          <div className="flex gap-1">
-            <button
-              type="button"
-              onClick={() =>
-                onChange(item.key, { category: "fabrication" })
-              }
-              className={cn(
-                "rounded px-1.5 py-0.5 text-[10px] font-medium uppercase transition-colors",
-                item.category === "fabrication"
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-secondary text-muted-foreground",
-              )}
-            >
-              Fab
-            </button>
-            <button
-              type="button"
-              onClick={() => onChange(item.key, { category: "aluminium" })}
-              className={cn(
-                "rounded px-1.5 py-0.5 text-[10px] font-medium uppercase transition-colors",
-                item.category === "aluminium"
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-secondary text-muted-foreground",
-              )}
-            >
-              Alu
-            </button>
+        <div
+          className="flex flex-col gap-1.5"
+          style={{ paddingLeft: depth * INDENT_PX }}
+        >
+          <div className="flex items-center gap-1">
+            {isChild && (
+              <CornerDownRight
+                className="size-3.5 shrink-0 text-muted-foreground/60"
+                aria-hidden
+              />
+            )}
+            <div className="flex gap-1">
+              <button
+                type="button"
+                onClick={() => onChange(item.key, { category: "fabrication" })}
+                className={cn(
+                  "rounded px-1.5 py-0.5 text-[10px] font-medium uppercase transition-colors",
+                  item.category === "fabrication"
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-secondary text-muted-foreground",
+                )}
+              >
+                Fab
+              </button>
+              <button
+                type="button"
+                onClick={() => onChange(item.key, { category: "aluminium" })}
+                className={cn(
+                  "rounded px-1.5 py-0.5 text-[10px] font-medium uppercase transition-colors",
+                  item.category === "aluminium"
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-secondary text-muted-foreground",
+                )}
+              >
+                Alu
+              </button>
+            </div>
           </div>
           {item.isOther ? (
             <div className="flex gap-1">
@@ -256,9 +303,18 @@ function SortableRow({
               <option value={OTHER_OPTION}>Other (type manually)</option>
             </Select>
           )}
+          {/* Primary hierarchy action — obvious + always one click. */}
+          <button
+            type="button"
+            onClick={() => onAddSub(item.key)}
+            className="inline-flex w-fit items-center gap-1 text-[11px] font-medium text-primary/80 hover:text-primary"
+            title="Add a sub item under this item"
+          >
+            <Plus className="size-3" /> Add Sub Item
+          </button>
         </div>
       </td>
-      <td className="px-2 py-1.5">
+      <td className="px-2 py-1.5 align-top">
         <Input
           type="number"
           min={0}
@@ -269,7 +325,7 @@ function SortableRow({
           onChange={(e) => onChange(item.key, { qty: e.target.value })}
         />
       </td>
-      <td className="px-2 py-1.5">
+      <td className="px-2 py-1.5 align-top">
         <Input
           list="unit-options"
           value={item.unit}
@@ -277,7 +333,7 @@ function SortableRow({
           onChange={(e) => onChange(item.key, { unit: e.target.value })}
         />
       </td>
-      <td className="px-2 py-1.5">
+      <td className="px-2 py-1.5 align-top">
         <Input
           type="number"
           min={0}
@@ -288,17 +344,36 @@ function SortableRow({
           onChange={(e) => onChange(item.key, { rate: e.target.value })}
         />
       </td>
-      <td className="px-2 py-1.5 text-right font-medium tabular-nums">
+      <td className="px-2 py-1.5 text-right align-top font-medium tabular-nums">
         {formatNumberIN(total)}
       </td>
-      <td className="px-1 py-1.5">
+      <td className="px-1 py-1.5 align-top">
         <div className="flex items-center justify-end gap-0.5">
           <Button
             variant="ghost"
             size="icon"
             className="size-8"
+            disabled={depth === 0}
+            onClick={() => onOutdent(item.key)}
+            title="Promote (outdent)"
+          >
+            <ChevronLeft className="size-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-8"
+            onClick={() => onIndent(item.key)}
+            title="Nest under previous item (indent)"
+          >
+            <ChevronRight className="size-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-8"
             onClick={() => onDuplicate(item.key)}
-            title="Duplicate row"
+            title="Duplicate row (with sub-items)"
           >
             <Copy className="size-3.5" />
           </Button>
@@ -308,7 +383,7 @@ function SortableRow({
             className="size-8 text-destructive hover:text-destructive"
             disabled={!canDelete}
             onClick={() => onDelete(item.key)}
-            title="Delete row"
+            title="Delete row (with sub-items)"
           >
             <Trash2 className="size-3.5" />
           </Button>
