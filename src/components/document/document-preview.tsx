@@ -378,8 +378,14 @@ export function DocumentPreview({ draft, printMode = false, onFitted }: Props) {
               const total =
                 Number.isFinite(q) && Number.isFinite(r) ? q * r : 0;
               const filled = item.description || item.qty || item.rate;
-              // Legacy zero-padded SR for flat docs; dotted number when nested.
-              const sr = !filled ? "" : hasNesting ? number : number.padStart(2, "0");
+              // Only root items are numbered (1, 2, 3…); nested rows show no
+              // SR and rely on indentation. Legacy flat docs keep zero-padding.
+              const sr =
+                !filled || depth > 0
+                  ? ""
+                  : hasNesting
+                    ? number
+                    : number.padStart(2, "0");
               return (
                 <tr
                   key={item.key}

@@ -219,13 +219,10 @@ function SortableRow({
         </button>
       </td>
       <td className="px-2 py-1.5 align-top">
-        <span
-          className={cn(
-            "inline-block font-mono tabular-nums",
-            isChild ? "text-xs text-muted-foreground" : "text-muted-foreground",
-          )}
-        >
-          {number}
+        {/* Only root items get a serial number (1, 2, 3…); nested rows are
+            left blank and rely on indentation to show the hierarchy. */}
+        <span className="inline-block font-mono tabular-nums text-muted-foreground">
+          {depth === 0 ? number : ""}
         </span>
       </td>
       <td className="px-2 py-1.5">

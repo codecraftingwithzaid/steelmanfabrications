@@ -52,6 +52,30 @@ export interface RenderResult {
   };
 }
 
+/**
+ * Shrinks the draft that gets base64-encoded into the `/print` URL.
+ *
+ * The template only needs each item's parent/child *relationship* (to derive
+ * the 1 / 1.1 / 1.2.1 numbering + indentation), not the original UUIDs. Remap
+ * `key`/`parentKey` to compact array indices so documents with many or
+ * long-description line items stay comfortably within URL/header length limits
+ * (Node's ~16KB max-http-header-size, and the tighter limits on some hosts).
+ * Rendering is unaffected because keys are treated as opaque strings.
+ */
+function compactDraftForUrl(draft: DocumentDraft): DocumentDraft {
+  const indexByKey = new Map<string, string>();
+  draft.items.forEach((it, i) => indexByKey.set(it.key, String(i)));
+  return {
+    ...draft,
+    items: draft.items.map((it, i) => ({
+      ...it,
+      key: String(i),
+      parentKey:
+        it.parentKey != null ? indexByKey.get(it.parentKey) ?? null : null,
+    })),
+  };
+}
+
 export async function renderDocumentPdf(
   draft: DocumentDraft,
   opts: RenderOptions,
@@ -60,9 +84,10 @@ export async function renderDocumentPdf(
   const navigateTimeoutMs = opts.navigateTimeoutMs ?? 30_000;
   const fitTimeoutMs = opts.fitTimeoutMs ?? 10_000;
 
-  const encoded = Buffer.from(JSON.stringify(draft), "utf8").toString(
-    "base64url",
-  );
+  const encoded = Buffer.from(
+    JSON.stringify(compactDraftForUrl(draft)),
+    "utf8",
+  ).toString("base64url");
   const printUrl = `${baseUrl}/print?d=${encoded}`;
 
   const t0 = Date.now();

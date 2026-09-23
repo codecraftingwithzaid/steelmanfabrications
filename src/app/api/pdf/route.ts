@@ -154,25 +154,38 @@ function contentDisposition(fileName: string): string {
 /**
  * Resolves the origin used to fetch the `/print` template.
  *
+ * The `/print` route is always served by *this* same app, so the incoming
+ * request's own origin is the authoritative, always-correct source. We only
+ * fall back to configuration when the request origin can't be trusted.
+ *
  * Priority:
- *   1. An explicit, valid, NEXT_PUBLIC_APP_URL — but a localhost value is
- *      ignored outside development (a common production misconfiguration that
- *      makes the server fetch localhost and fail at the navigate stage).
- *   2. VERCEL_URL (platform-provided public origin).
- *   3. The incoming request's own origin — always correct for the deployment.
+ *   1. The incoming request's own origin — always the running server, so it is
+ *      correct regardless of which port `next dev` actually bound to. This is
+ *      preferred over env config to avoid the classic footgun where
+ *      NEXT_PUBLIC_APP_URL is pinned to :3000 but the app runs on another port
+ *      (or another app occupies :3000), which makes the PDF capture a foreign
+ *      404 page.
+ *   2. A non-localhost NEXT_PUBLIC_APP_URL (an explicit public/custom domain).
+ *   3. VERCEL_URL (platform-provided public origin).
+ *
+ * A localhost NEXT_PUBLIC_APP_URL is never used to override a real request
+ * origin — it can only ever point at the wrong process.
  */
 function resolveBaseUrl(req: NextRequest): string {
-  const env = process.env.NEXT_PUBLIC_APP_URL?.trim();
-  const isDevelopment = process.env.NODE_ENV !== "production";
-  const isLocalhost = (u: string) => /localhost|127\.0\.0\.1|0\.0\.0\.0/i.test(u);
+  const isLocalhost = (u: string) =>
+    /localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]/i.test(u);
 
-  if (
-    env &&
-    /^https?:\/\//i.test(env) &&
-    (isDevelopment || !isLocalhost(env))
-  ) {
+  const reqOrigin = req.nextUrl.origin;
+  if (reqOrigin && /^https?:\/\//i.test(reqOrigin)) {
+    return reqOrigin.replace(/\/+$/, "");
+  }
+
+  const env = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (env && /^https?:\/\//i.test(env) && !isLocalhost(env)) {
     return env.replace(/\/+$/, "");
   }
   if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
-  return req.nextUrl.origin;
+
+  // Last resort: honor whatever env was provided (even localhost).
+  return env ? env.replace(/\/+$/, "") : reqOrigin;
 }
