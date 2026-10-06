@@ -39,6 +39,7 @@ export const documentDraftSchema = z.object({
   items: z.array(lineItemSchema).max(MAX_LINE_ITEMS).default([]),
   gstPercent: z.string().default(""),
   advancePayment: z.string().default(""),
+  previousBalance: z.string().default(""),
   terms: z.string().default(""),
   contact: z
     .object({

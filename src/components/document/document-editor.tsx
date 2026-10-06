@@ -106,6 +106,7 @@ export function DocumentEditor({
         items: [newItem("fabrication")],
         gstPercent: "",
         advancePayment: "",
+        previousBalance: "",
         terms: DEFAULT_TERMS,
         contact,
       },
@@ -247,7 +248,10 @@ export function DocumentEditor({
   );
 
   const advance = Math.max(0, Number(draft.advancePayment) || 0);
-  const balanceDue = totals.grandTotal - advance;
+  const previousBalance = Math.max(0, Number(draft.previousBalance) || 0);
+  // Previous balance adds to what's owed; advance subtracts from it.
+  const balanceDue = totals.grandTotal + previousBalance - advance;
+  const hasSettlement = advance > 0 || previousBalance > 0;
 
   const isInvoice = draft.docType === "invoice";
 
@@ -557,6 +561,20 @@ export function DocumentEditor({
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">
+                    Previous Balance
+                  </span>
+                  <Input
+                    type="number"
+                    min={0}
+                    step="any"
+                    placeholder="0"
+                    className="h-8 w-28 text-right"
+                    value={draft.previousBalance}
+                    onChange={(e) => patch({ previousBalance: e.target.value })}
+                  />
+                </div>
+                <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">Advance Payment</span>
                   <Input
                     type="number"
@@ -568,7 +586,7 @@ export function DocumentEditor({
                     onChange={(e) => patch({ advancePayment: e.target.value })}
                   />
                 </div>
-                {advance > 0 && (
+                {hasSettlement && (
                   <div className="flex items-center justify-between border-t border-border pt-2 text-base">
                     <span className="font-semibold">Balance Due</span>
                     <span className="font-bold tabular-nums text-primary">
@@ -577,7 +595,7 @@ export function DocumentEditor({
                   </div>
                 )}
                 <p className="text-xs italic text-muted-foreground">
-                  {amountToWords(advance > 0 ? balanceDue : totals.grandTotal)}
+                  {amountToWords(hasSettlement ? balanceDue : totals.grandTotal)}
                 </p>
               </div>
             </Card>

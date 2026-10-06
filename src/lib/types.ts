@@ -92,6 +92,8 @@ export interface DocumentRecord {
   gst_amount: number;
   grand_total: number;
   advance_amount: number;
+  /** Carried-forward amount owed from earlier bills (optional, 0 = none). */
+  previous_balance: number;
   status: DocumentStatus;
   terms_and_conditions: string | null;
   contact_person_id: string | null;
@@ -132,6 +134,8 @@ export interface DocumentDraft {
   gstPercent: string;
   /** Advance payment already received (string for controlled input; "" = 0). */
   advancePayment: string;
+  /** Previous/carried-forward balance owed (string for controlled input; "" = 0). */
+  previousBalance: string;
   terms: string;
   contact: {
     name: string;

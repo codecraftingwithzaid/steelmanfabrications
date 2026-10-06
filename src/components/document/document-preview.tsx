@@ -91,6 +91,7 @@ function makeSignature(d: DocumentDraft): string {
     ad: d.customerAddress,
     g: d.gstPercent,
     adv: d.advancePayment,
+    pb: d.previousBalance,
     items: d.items.map((i) => [
       i.description,
       i.qty,
@@ -117,8 +118,10 @@ export function DocumentPreview({ draft, printMode = false, onFitted }: Props) {
     draft.gstPercent === "" ? null : Number(draft.gstPercent),
   );
   const advance = Math.max(0, Number(draft.advancePayment) || 0);
-  const hasAdvance = advance > 0;
-  const balanceDue = totals.grandTotal - advance;
+  const previousBalance = Math.max(0, Number(draft.previousBalance) || 0);
+  // Previous balance adds to what's owed; advance subtracts from it.
+  const hasSettlement = advance > 0 || previousBalance > 0;
+  const balanceDue = totals.grandTotal + previousBalance - advance;
 
   React.useLayoutEffect(() => {
     // Reset density when the document content changes, then step down to fit.
@@ -460,7 +463,7 @@ export function DocumentPreview({ draft, printMode = false, onFitted }: Props) {
                 fontSize: "0.92em",
               }}
             >
-              {amountToWords(hasAdvance ? balanceDue : totals.grandTotal)}
+              {amountToWords(hasSettlement ? balanceDue : totals.grandTotal)}
             </div>
           </div>
 
@@ -524,8 +527,8 @@ export function DocumentPreview({ draft, printMode = false, onFitted }: Props) {
               </span>
             </div>
 
-            {/* Advance received + balance due (only when an advance is set) */}
-            {hasAdvance && (
+            {/* Previous balance / advance / balance due (only when either set) */}
+            {hasSettlement && (
               <>
                 <table
                   style={{
@@ -538,10 +541,18 @@ export function DocumentPreview({ draft, printMode = false, onFitted }: Props) {
                   }}
                 >
                   <tbody>
-                    <TotalRow
-                      label="ADVANCE PAID"
-                      value={`- ₹ ${formatNumberIN(advance)}`}
-                    />
+                    {previousBalance > 0 && (
+                      <TotalRow
+                        label="PREVIOUS BALANCE"
+                        value={`+ ₹ ${formatNumberIN(previousBalance)}`}
+                      />
+                    )}
+                    {advance > 0 && (
+                      <TotalRow
+                        label="ADVANCE PAID"
+                        value={`- ₹ ${formatNumberIN(advance)}`}
+                      />
+                    )}
                   </tbody>
                 </table>
                 <div

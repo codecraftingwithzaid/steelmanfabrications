@@ -150,6 +150,7 @@ export async function createDocument(
       validity_or_due_date: draft.validityOrDueDate || null,
       gst_percent: gst,
       advance_amount: Number(draft.advancePayment) || 0,
+      previous_balance: Number(draft.previousBalance) || 0,
       status: "draft",
       terms_and_conditions: draft.terms || null,
       contact_person_id: user.id,
@@ -286,6 +287,7 @@ export async function updateDocument(
       validity_or_due_date: draft.validityOrDueDate || null,
       gst_percent: gst,
       advance_amount: Number(draft.advancePayment) || 0,
+      previous_balance: Number(draft.previousBalance) || 0,
       terms_and_conditions: draft.terms || null,
     })
     .eq("id", id);

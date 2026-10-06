@@ -113,6 +113,10 @@ export default async function EditDocumentPage({
       doc.advance_amount != null && Number(doc.advance_amount) > 0
         ? String(Number(doc.advance_amount))
         : "",
+    previousBalance:
+      doc.previous_balance != null && Number(doc.previous_balance) > 0
+        ? String(Number(doc.previous_balance))
+        : "",
     terms: doc.terms_and_conditions ?? DEFAULT_TERMS,
     contact: {
       name: contactProfile?.full_name || "",

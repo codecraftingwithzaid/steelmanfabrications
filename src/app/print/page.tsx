@@ -15,6 +15,7 @@ const EMPTY: DocumentDraft = {
   items: [],
   gstPercent: "",
   advancePayment: "",
+  previousBalance: "",
   terms: "",
   contact: { name: "", email: "", phone: "" },
 };
