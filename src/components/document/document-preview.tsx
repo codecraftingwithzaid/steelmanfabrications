@@ -410,10 +410,9 @@ export function DocumentPreview({ draft, printMode = false, onFitted }: Props) {
                   <Td
                     style={{
                       paddingLeft: `calc(0.6em + ${depth * INDENT_EM}em)`,
-                      // Emphasize parent rows only when the doc actually nests,
-                      // so pre-hierarchy flat documents look byte-for-byte the same.
-                      fontWeight:
-                        hasNesting && depth === 0 && item.description ? 600 : 400,
+                      // Client requirement: every product name and sub-item is
+                      // rendered bold in the printed invoice/quotation.
+                      fontWeight: item.description ? 700 : 400,
                     }}
                   >
                     {item.description}
